@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyinstaller PyQt6 cryptography
-      - run: python -m PyInstaller --onefile --windowed --name GitRewind --icon icon.ico --add-data "icon.png;." git_rewind_gui.py
+      - run: python -m PyInstaller --onefile --windowed --uac-admin --name GitRewind --icon icon.ico --add-data "icon.png;." git_rewind_gui.py
       - run: |
           mkdir "out"
           copy "dist\GitRewind.exe" "out\"
@@ -101,17 +101,17 @@ jobs:
           PY
           )"
           RELEASE_TITLE="GitRewind ${RELEASE_TAG}"
-          RELEASE_NOTES="${RELEASE_TITLE}: Recommended tokens now include workflow write permission for rollbacks in any repository. Push failures caused by missing workflow permission show recovery steps. Builds: Windows x64, Linux x64, macOS arm64."
+          RELEASE_NOTES="${RELEASE_TITLE}: Windows asks for administrator rights on launch. The GitHub sign-in layout now stays readable at small sizes. Rollbacks show workflow file changes and explain the separate GitHub token permission. Builds: Windows x64, Linux x64, macOS arm64."
 
           mkdir -p assets
           cp out/GitRewind-Windows-x64.zip out/GitRewind-Linux-x64.zip out/GitRewind-macOS-arm64.zip assets/
-          gh release delete "$RELEASE_TAG" --yes || true
-          sleep 5
-          gh release create "$RELEASE_TAG" \
-            assets/GitRewind-Windows-x64.zip \
-            assets/GitRewind-Linux-x64.zip \
-            assets/GitRewind-macOS-arm64.zip \
-            --title "$RELEASE_TITLE" \
-            --notes "$RELEASE_NOTES" \
-            --latest
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" assets/*.zip --clobber
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
+          else
+            gh release create "$RELEASE_TAG" assets/*.zip \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES" \
+              --latest
+          fi
           exit 0

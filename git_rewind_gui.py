@@ -1,4 +1,4 @@
-"""GitRewind v1.3.1 – Reset a GitHub repository to a good commit.
+"""GitRewind v1.3.2 – Reset a GitHub repository to a good commit.
 
 Flow (identical to the old rollback.bat flow):
   1.  GitHub login       -> token in the browser, stored encrypted next to the app
@@ -31,7 +31,7 @@ import webbrowser
 
 from pathlib import Path
 
-from PyQt6.QtCore import QTime, Qt, QThread, pyqtSignal
+from PyQt6.QtCore import QTime, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
@@ -41,11 +41,13 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QGroupBox,
     QLabel,
+    QLayout,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QTextEdit,
     QVBoxLayout,
@@ -53,7 +55,7 @@ from PyQt6.QtWidgets import (
 )
 
 APP_NAME = "GitRewind"
-APP_VERSION = "v1.3.1"
+APP_VERSION = "v1.3.2"
 if getattr(sys, "frozen", False):  # PyInstaller onefile: __file__ points to a temp extraction dir, the app sits next to the Exe
     APP_DIR = Path(sys.executable).resolve().parent
     ICON_PATH = Path(getattr(sys, "_MEIPASS", APP_DIR)) / "icon.png"
@@ -320,6 +322,31 @@ def run_git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
+def ensure_windows_admin() -> bool:
+    """Restart through UAC on Windows before opening the GUI."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+
+    if ctypes.windll.shell32.IsUserAnAdmin():
+        return True
+    if getattr(sys, "frozen", False):
+        executable = sys.executable
+        arguments = sys.argv[1:]
+    else:
+        executable = sys.executable
+        arguments = [str(Path(__file__).resolve()), *sys.argv[1:]]
+    result = ctypes.windll.shell32.ShellExecuteW(
+        None, "runas", executable, subprocess.list2cmdline(arguments), str(APP_DIR), 1
+    )
+    if result <= 32:
+        ctypes.windll.user32.MessageBoxW(
+            None, "Administrator permission was not granted. GitRewind could not start.",
+            APP_NAME, 0x10,
+        )
+    return False
+
+
 # ---------------------------------------------------------------- Token storage
 
 
@@ -469,7 +496,7 @@ def verify_token(token: str) -> tuple[bool, str]:
 
 
 def check_repo_push_permission(token: str, owner: str, repo: str) -> tuple[bool, str]:
-    """Check whether the token can push to the selected repository."""
+    """Check repository write access; workflow permission is a separate GitHub check."""
     try:
         data = gh_get(f"/repos/{owner}/{repo}", token)
         permissions = data.get("permissions") or {}
@@ -655,6 +682,22 @@ class GitWorker(QThread):
         if rc != 0:
             self.done.emit(False, f"ERROR: target commit {good[:12]} is not reachable from branch '{branch}'.")
             return
+
+        rc, workflow_diff = run_git(
+            ["diff", "--name-only", good, remote_ref, "--", ".github/workflows/"], cwd=path
+        )
+        if rc != 0:
+            self.done.emit(False, self._fail("Check workflow changes", workflow_diff))
+            return
+        if workflow_diff.strip():
+            self._emit("Workflow files change in this rollback:")
+            for name in workflow_diff.splitlines():
+                self._emit(f"  {name}")
+            self._emit(
+                "GitHub requires Workflows: Read and write (fine-grained token) "
+                "or the workflow scope (classic token) for this push. "
+                "Windows administrator rights do not grant GitHub token permissions."
+            )
 
         rc, _ = run_git(["merge-base", "--is-ancestor", cfg["broken"], remote_ref], cwd=path)
         if rc != 0:
@@ -948,61 +991,63 @@ class LoginPanel(QWidget):
 
     def __init__(self):
         super().__init__()
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(40, 30, 40, 30)
+        panel_layout = QVBoxLayout(self)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        content = QWidget()
+        outer = QVBoxLayout(content)
+        outer.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
+        outer.setContentsMargins(8, 20, 8, 20)
         outer.setSpacing(0)
         outer.addStretch(1)
 
         card = QFrame()
         card.setObjectName("LoginCard")
-        card.setMaximumWidth(860)
+        card.setMaximumWidth(680)
         cv = QVBoxLayout(card)
-        cv.setContentsMargins(28, 28, 28, 28)
-        cv.setSpacing(16)
+        cv.setContentsMargins(16, 20, 16, 20)
+        cv.setSpacing(14)
 
-        title = QLabel("Connect to GitHub")
+        title = QLabel("GitHub sign-in")
         title.setObjectName("PageTitle")
         subtitle = QLabel(
-            "Sign in with your GitHub Personal Access Token. "
-            "Fine-grained tokens need Metadata: Read, Contents: Read and write, "
-            "and Workflows: Read and write."
+            "Sign in with your GitHub Personal Access Token."
         )
         subtitle.setObjectName("PageSubTitle")
         subtitle.setWordWrap(True)
         cv.addWidget(title)
         cv.addWidget(subtitle)
 
-        self.btn_browser = QPushButton("Create recommended GitHub token")
+        self.btn_browser = QPushButton("Create GitHub token")
         self.btn_browser.setObjectName("GhostBtn")
         self.btn_browser.clicked.connect(lambda: self._open_browser(TOKEN_PAGE))
         cv.addWidget(self.btn_browser)
 
         token_help = QLabel(
-            "Recommended: Metadata: Read · Contents: Read and write · "
-            "Workflows: Read and write. "
-            "Select only the repositories you want GitRewind to access. "
-            "Organizations may require a token expiration date."
+            "Required: Metadata: Read, Contents: Read and write, "
+            "Workflows: Read and write. Select the repositories GitRewind may access."
         )
         token_help.setObjectName("PageSubTitle")
         token_help.setWordWrap(True)
         cv.addWidget(token_help)
 
-        row = QHBoxLayout()
-        row.setSpacing(12)
-        # The token field is a bit taller; the button stays compact. Both are vertically centered.
-        TOKEN_H = 52
-        BUTTON_H = 54
+        row = QVBoxLayout()
+        row.setSpacing(10)
         self.ed_token = QLineEdit()
         self.ed_token.setEchoMode(QLineEdit.EchoMode.Password)
         self.ed_token.setPlaceholderText("Enter your GitHub token …")
-        self.ed_token.setFixedHeight(TOKEN_H)
+        self.ed_token.setMinimumHeight(58)
         self.btn_login = QPushButton("Verify + save")
         self.btn_login.setObjectName("StartBtn")
-        self.btn_login.setFixedHeight(BUTTON_H)
+        self.btn_login.setMinimumHeight(54)
         self.btn_login.setStyleSheet("font-size: 15px; padding: 10px 24px;")
         self.btn_login.clicked.connect(self._on_login)
-        row.addWidget(self.ed_token, 1, Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(self.btn_login, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(self.ed_token)
+        row.addWidget(self.btn_login)
         cv.addLayout(row)
 
         self.lbl_status = QLabel("")
@@ -1012,6 +1057,11 @@ class LoginPanel(QWidget):
 
         outer.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter)
         outer.addStretch(1)
+        self._card = card
+        self._content = content
+        scroll.setWidget(content)
+        panel_layout.addWidget(scroll)
+        QTimer.singleShot(0, self._refresh_card_height)
 
         self._check_worker: TokenCheckWorker | None = None
         # Keep QThread objects alive until the thread has really finished.
@@ -1036,6 +1086,15 @@ class LoginPanel(QWidget):
     def set_status(self, text: str, error: bool = False):
         self.lbl_status.setText(text)
         self.lbl_status.setStyleSheet("color: #ff8aa3;" if error else "")
+        QTimer.singleShot(0, self._refresh_card_height)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._refresh_card_height)
+
+    def _refresh_card_height(self):
+        self._card.setMinimumHeight(self._card.sizeHint().height())
+        self._content.setMinimumHeight(self._card.minimumHeight() + 40)
 
     def _open_browser(self, url: str):
         try:
@@ -1666,7 +1725,8 @@ class MainWindow(QWidget):
         self.main_panel.append_log("Connection to GitHub established.")
         if token.startswith("github_pat_"):
             self.main_panel.append_log(
-                "Note: fine-grained token - the target repo needs at least Contents: Read and write for the push."
+                "Note: fine-grained token - the target repo needs Contents: Read and write; "
+                "rollbacks changing workflows also need Workflows: Read and write."
             )
         self.stack.setCurrentWidget(self.app_shell)
         self.switch_section("rollback")
@@ -1746,7 +1806,10 @@ class MainWindow(QWidget):
             allowed, message = result
             self._repo_push_allowed = bool(allowed)
             self._repo_permission_error = message or ""
-            self.main_panel.append_log("Push permission: OK" if allowed else "Push permission: MISSING")
+            self.main_panel.append_log(
+                "Repository write access: OK (workflow permission not checked)"
+                if allowed else "Repository write access: MISSING"
+            )
             if not allowed and self._token.startswith("github_pat_"):
                 self.main_panel.append_log("Fine-grained token: grant access to the repository and set Contents to Read and write.")
 
@@ -1831,8 +1894,14 @@ class MainWindow(QWidget):
             QMessageBox.warning(self, "Validate parameters", "\n".join(errs))
             self.main_panel.append_log("Validate parameters: errors found.")
         else:
-            QMessageBox.information(self, "Validate parameters", "All parameters valid - push permission: OK.")
-            self.main_panel.append_log("Validate parameters: all valid - push permission OK.")
+            QMessageBox.information(
+                self, "Validate parameters",
+                "Parameters and repository write access are valid. "
+                "GitHub checks workflow permission separately during the push.",
+            )
+            self.main_panel.append_log(
+                "Validate parameters: repository write access OK; workflow permission not checked."
+            )
 
     def on_start(self):
         cfg, errs = self.main_panel.validate()
@@ -1942,4 +2011,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if ensure_windows_admin():
+        main()

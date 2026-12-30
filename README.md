@@ -4,6 +4,8 @@ GitRewind
 
 GitRewind is a graphical rollback tool for GitHub repositories. It helps you undo a broken commit by deliberately resetting a selected branch to an earlier, working commit and then pushing it to GitHub with --force-with-lease.
 
+**Version 1.3.2:** On Windows, GitRewind requests administrator rights through UAC when it starts. The Windows build also declares this requirement in its executable manifest. Windows administrator rights do not change GitHub token permissions. If a rollback changes `.github/workflows/`, the token still needs Workflows: Read and write (fine-grained) or the `workflow` scope (classic). The repository write access check does not verify that separate permission.
+
 > **Important:** GitRewind rewrites the commit history of the selected target branch. Only use this tool if you understand that a rollback can remove newer commits from the visible history of that branch.
 
 ────────
@@ -204,7 +206,7 @@ GitHub calls these credentials Personal Access Tokens (PAT).
 
 A Fine-Grained Personal Access Token is recommended for GitRewind, because it lets you limit access to specific repositories and permissions.
 
-Click **Create recommended GitHub token** on the sign-in screen to open GitHub's fine-grained token form with the name, description, no expiration, Contents: Read and write, and Workflows: Read and write filled in. GitHub grants Metadata: Read automatically. Choose the repository access yourself; **Only select repositories** is recommended, with only the repositories you intend to use in GitRewind. An organization may require an expiration date or impose other token policies.
+Click **Create GitHub token** on the sign-in screen to open GitHub's fine-grained token form with the name, description, no expiration, Contents: Read and write, and Workflows: Read and write filled in. GitHub grants Metadata: Read automatically. Choose the repository access yourself; **Only select repositories** is recommended, with only the repositories you intend to use in GitRewind. An organization may require an expiration date or impose other token policies.
 
 If GitRewind cannot open the browser, the error dialog shows the URL and offers a **Copy URL** button. An existing token without workflow permission must be replaced before rolling back commits that change `.github/workflows/`.
 
