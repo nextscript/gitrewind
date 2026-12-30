@@ -204,9 +204,9 @@ GitHub calls these credentials Personal Access Tokens (PAT).
 
 A Fine-Grained Personal Access Token is recommended for GitRewind, because it lets you limit access to specific repositories and permissions.
 
-Click **Create recommended GitHub token** on the sign-in screen to open GitHub's fine-grained token form with the name, description, no expiration, and Contents: Read and write filled in. GitHub grants Metadata: Read automatically. Choose the repository access yourself; **Only select repositories** is recommended, with only the repositories you intend to use in GitRewind. An organization may require an expiration date or impose other token policies.
+Click **Create recommended GitHub token** on the sign-in screen to open GitHub's fine-grained token form with the name, description, no expiration, Contents: Read and write, and Workflows: Read and write filled in. GitHub grants Metadata: Read automatically. Choose the repository access yourself; **Only select repositories** is recommended, with only the repositories you intend to use in GitRewind. An organization may require an expiration date or impose other token policies.
 
-If GitRewind cannot open the browser, the error dialog shows the URL and offers a **Copy URL** button. For rollbacks involving `.github/workflows/`, use **Create token for workflow changes** to additionally request Workflows: Read and write.
+If GitRewind cannot open the browser, the error dialog shows the URL and offers a **Copy URL** button. An existing token without workflow permission must be replaced before rolling back commits that change `.github/workflows/`.
 
 Recommended fine-grained settings
 
@@ -234,12 +234,13 @@ and then select only the repositories that GitRewind is actually allowed to mana
 
 Repository permissions
 
-For normal operation:
+For all repositories, including those with workflow files:
 
 |Permission|Setting       |
 |----------|--------------|
 |Metadata  |Read          |
 |Contents  |Read and write|
+|Workflows |Read and write|
 
 Metadata: Read is required for repository metadata and repository queries. Contents: Read and write is the key permission for write operations on repository contents and Git references. [GitHub, Permissions required for fine-grained personal access tokens, https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens]
 
@@ -251,13 +252,15 @@ If the state you are resetting to changes files under:
 .github/workflows/
 ```
 
-the following additional permission may be required:
+GitHub may reject the push unless the token has:
 
 ```text
 Workflows: Read and write
 ```
 
 GitHub treats workflow-related write operations separately. [GitHub, Permissions required for fine-grained personal access tokens, https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens]
+
+For a classic PAT, grant the `repo` and `workflow` scopes. If a push is rejected for a missing workflow scope, create a token with the required permission, then sign out of GitRewind and sign back in with that token. The local rollback remains complete; the GitHub branch is unchanged by the rejected push.
 
 Unneeded permissions
 

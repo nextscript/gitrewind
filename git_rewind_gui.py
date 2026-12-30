@@ -1,4 +1,4 @@
-"""GitRewind v1.3 – Reset a GitHub repository to a good commit.
+"""GitRewind v1.3.1 – Reset a GitHub repository to a good commit.
 
 Flow (identical to the old rollback.bat flow):
   1.  GitHub login       -> token in the browser, stored encrypted next to the app
@@ -53,7 +53,7 @@ from PyQt6.QtWidgets import (
 )
 
 APP_NAME = "GitRewind"
-APP_VERSION = "v1.3"
+APP_VERSION = "v1.3.1"
 if getattr(sys, "frozen", False):  # PyInstaller onefile: __file__ points to a temp extraction dir, the app sits next to the Exe
     APP_DIR = Path(sys.executable).resolve().parent
     ICON_PATH = Path(getattr(sys, "_MEIPASS", APP_DIR)) / "icon.png"
@@ -69,8 +69,8 @@ TOKEN_PAGE = (
     "&description=Personal+Access+Token+for+GitRewind"
     "&expires_in=none"
     "&contents=write"
+    "&workflows=write"
 )
-WORKFLOW_TOKEN_PAGE = TOKEN_PAGE + "&workflows=write"
 
 COMMIT_RE = re.compile(r"^[0-9a-fA-F]{4,40}$")
 MAX_COMMITS = 500
@@ -561,8 +561,14 @@ class GitWorker(QThread):
 
     @staticmethod
     def _classify_push_error(out: str) -> tuple[str, str]:
-        """Classify the push error as auth, permissions, ruleset, or unknown."""
+        """Classify common GitHub push errors for actionable recovery hints."""
         lower = out.lower()
+        workflow_markers = (
+            "refusing to allow a personal access token to create or update workflow",
+            "without `workflow` scope",
+            "without 'workflow' scope",
+            "workflows permission",
+        )
         branch_markers = (
             "gh006", "gh013", "protected branch",
             "repository rule violations", "ruleset",
@@ -576,6 +582,8 @@ class GitWorker(QThread):
             "403", "permission denied", "denied to",
             "write access to repository not granted",
         )
+        if any(x in lower for x in workflow_markers):
+            return "workflow_permission", "The GitHub token needs permission to update workflow files."
         if any(x in lower for x in branch_markers):
             return "branch_protection", "GitHub branch protection or a ruleset is blocking the force push."
         if any(x in lower for x in auth_markers):
@@ -731,7 +739,15 @@ class GitWorker(QThread):
                 "\n\nThe local rollback was completed successfully."
                 "\nThe remote branch on GitHub was NOT changed."
             )
-            if error_type == "permission":
+            if error_type == "workflow_permission":
+                hint = common + (
+                    "\n\nThe saved GitHub token cannot update files under .github/workflows/."
+                    "\nCreate a new token with Contents: Read and write and Workflows: Read and write"
+                    " (fine-grained), or the repo and workflow scopes (classic)."
+                    "\nSelect the affected repository, then sign out of GitRewind and sign back in"
+                    " with the new token."
+                )
+            elif error_type == "permission":
                 if self._tok.startswith("github_pat_"):
                     hint = common + (
                         "\n\nFine-grained token detected. Check:"
@@ -948,7 +964,8 @@ class LoginPanel(QWidget):
         title.setObjectName("PageTitle")
         subtitle = QLabel(
             "Sign in with your GitHub Personal Access Token. "
-            "Fine-grained tokens need at least Metadata: Read and Contents: Read and write."
+            "Fine-grained tokens need Metadata: Read, Contents: Read and write, "
+            "and Workflows: Read and write."
         )
         subtitle.setObjectName("PageSubTitle")
         subtitle.setWordWrap(True)
@@ -961,19 +978,14 @@ class LoginPanel(QWidget):
         cv.addWidget(self.btn_browser)
 
         token_help = QLabel(
-            "Recommended: Metadata: Read · Contents: Read and write · No expiration. "
+            "Recommended: Metadata: Read · Contents: Read and write · "
+            "Workflows: Read and write. "
             "Select only the repositories you want GitRewind to access. "
             "Organizations may require a token expiration date."
         )
         token_help.setObjectName("PageSubTitle")
         token_help.setWordWrap(True)
         cv.addWidget(token_help)
-
-        self.btn_workflow_token = QPushButton("Create token for workflow changes")
-        self.btn_workflow_token.setObjectName("GhostBtn")
-        self.btn_workflow_token.setToolTip("Adds Workflows: Read and write for changes under .github/workflows/.")
-        self.btn_workflow_token.clicked.connect(lambda: self._open_browser(WORKFLOW_TOKEN_PAGE))
-        cv.addWidget(self.btn_workflow_token)
 
         row = QHBoxLayout()
         row.setSpacing(12)
@@ -1018,7 +1030,6 @@ class LoginPanel(QWidget):
 
     def set_busy(self, busy: bool):
         self.btn_browser.setEnabled(not busy)
-        self.btn_workflow_token.setEnabled(not busy)
         self.btn_login.setEnabled(not busy)
         self.ed_token.setEnabled(not busy)
 
